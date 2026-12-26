@@ -103,10 +103,11 @@ func (c *Client) GetMarket(epic string) (tt.Market, error) {
 //     is a daily-funded contract — cash-settled, never delivered, financed
 //     once a day — which is what the contract calls a perpetual; a dated
 //     one is a future.
-//   - Status carries the direction restriction that matters for trading:
-//     TRADEABLE, LONG_ONLY, CLOSE_ONLY, VIEW_ONLY, CLOSED or SUSPENDED
-//     (measured 2026-12-25: 364 of 545 crypto CFDs were LONG_ONLY on a
-//     retail account, 137 CLOSE_ONLY).
+//   - Status is the open/closed state in the contract's vocabulary (TRADING,
+//     CLOSED, HALTED) plus, when there is one, the dealing restriction that
+//     matters for trading: LONG_ONLY, CLOSE_ONLY or VIEW_ONLY — as in
+//     "TRADING+LONG_ONLY" (measured 2026-12-25: 364 of 545 crypto CFDs were
+//     LONG_ONLY on a retail account, 137 CLOSE_ONLY).
 func MarketFromDetail(row marketRow, d marketDetail) tt.Market {
 	inst := d.Instrument
 
@@ -226,15 +227,24 @@ func assetTypeOf(expiry string) (tt.AssetType, int64) {
 
 // marketStatusText is the Status a market publishes: the open/closed state
 // and, when it differs from the default, the dealing restriction, joined
-// with "+" — TRADEABLE, TRADEABLE+LONG_ONLY, CLOSED+LONG_ONLY, SUSPENDED.
-// Both halves matter to a caller: a LONG_ONLY market rejects a short even
-// while it is still open, and stays long-only over a closed weekend.
+// with "+" — TRADING, TRADING+LONG_ONLY, CLOSED+LONG_ONLY, HALTED. Both
+// halves matter to a caller: a LONG_ONLY market rejects a short even while
+// it is still open, and stays long-only over a closed weekend.
 //
 // The detail snapshot is fresher than the summary row; the row fills gaps.
 func marketStatusText(detailStatus string, detailModes []string, rowStatus string, rowModes []string) string {
 	status := strings.ToUpper(strings.TrimSpace(detailStatus))
 	if status == "" {
 		status = strings.ToUpper(strings.TrimSpace(rowStatus))
+	}
+
+	// the venue's words for open and halted are the contract's TRADING and
+	// HALTED; anything else it answers (CLOSED, OFFLINE, ...) passes as is
+	switch status {
+	case "TRADEABLE":
+		status = "TRADING"
+	case "SUSPENDED":
+		status = "HALTED"
 	}
 
 	modes := detailModes
@@ -260,7 +270,7 @@ func marketStatusText(detailStatus string, detailModes []string, rowStatus strin
 	case status == "" && restricted == "":
 		return ""
 	case status == "":
-		return "TRADEABLE+" + restricted
+		return "TRADING+" + restricted
 	case restricted == "":
 		return status
 	}

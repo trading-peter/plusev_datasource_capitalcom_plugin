@@ -43,7 +43,7 @@ func TestMarketFromDetail(t *testing.T) {
 	}
 
 	// quantities count base units: the contract's default, left empty
-	if m.Status != "TRADEABLE" || m.QuantityDenomination != "" {
+	if m.Status != "TRADING" || m.QuantityDenomination != "" {
 		t.Fatalf("status/denomination: %q %q", m.Status, m.QuantityDenomination)
 	}
 }
@@ -51,7 +51,7 @@ func TestMarketFromDetail(t *testing.T) {
 func TestMarketFromDetailVariants(t *testing.T) {
 	// a BTC-quoted pair: the venue spells the instrument currency "BTCc"
 	btc := MarketFromDetail(marketRow{}, marketDetail{Instrument: instrument{Epic: "LTCBTC", Symbol: "LTC/BTC", Expiry: "-", Currency: "BTCc"}, Snapshot: snapshot{MarketStatus: "TRADEABLE", MarketModes: []string{"LONG_ONLY"}}})
-	if btc.Quote != "BTC" || btc.Base != "LTC" || btc.Status != "TRADEABLE+LONG_ONLY" {
+	if btc.Quote != "BTC" || btc.Base != "LTC" || btc.Status != "TRADING+LONG_ONLY" {
 		t.Fatalf("BTC-quoted long-only market: %+v", btc)
 	}
 
@@ -86,12 +86,13 @@ func TestMarketStatusText(t *testing.T) {
 		detailModes, rowModes   []string
 		want                    string
 	}{
-		{"TRADEABLE", "CLOSED", []string{"REGULAR"}, []string{"REGULAR"}, "TRADEABLE"},
+		{"TRADEABLE", "CLOSED", []string{"REGULAR"}, []string{"REGULAR"}, "TRADING"},
 		{"", "CLOSED", nil, []string{"REGULAR"}, "CLOSED"},
-		{"TRADEABLE", "", []string{"LONG_ONLY"}, nil, "TRADEABLE+LONG_ONLY"},
+		{"TRADEABLE", "", []string{"LONG_ONLY"}, nil, "TRADING+LONG_ONLY"},
 		{"CLOSED", "", []string{"LONG_ONLY"}, nil, "CLOSED+LONG_ONLY"},
-		{"", "", nil, []string{"CLOSE_ONLY", "REGULAR"}, "TRADEABLE+CLOSE_ONLY"},
-		{"SUSPENDED", "", nil, []string{"VIEW_ONLY"}, "SUSPENDED+VIEW_ONLY"},
+		{"", "", nil, []string{"CLOSE_ONLY", "REGULAR"}, "TRADING+CLOSE_ONLY"},
+		{"SUSPENDED", "", nil, []string{"VIEW_ONLY"}, "HALTED+VIEW_ONLY"},
+		{"OFFLINE", "", nil, nil, "OFFLINE"},
 		{"", "", nil, nil, ""},
 	}
 

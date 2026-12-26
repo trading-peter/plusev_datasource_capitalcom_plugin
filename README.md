@@ -60,8 +60,10 @@ every `//go:wasmimport` declaration under `vendor/github.com/extism/go-pdk` and
 - `Symbol` is the venue's **epic** (`BTCUSD`); `Label` is its display name (`Bitcoin/USD`).
 - Every market is a CFD. One without expiry (the venue's `-`) is a daily-funded,
   cash-settled contract — the contract's `perpetual`; a dated one is a `futures`.
-- `Status` joins the open/closed state with the dealing restriction:
-  `TRADEABLE`, `TRADEABLE+LONG_ONLY`, `TRADEABLE+CLOSE_ONLY`, `CLOSED+LONG_ONLY`, …
+- `Status` joins the open/closed state — the contract's vocabulary, `TRADING`, `CLOSED`,
+  `HALTED` — with the dealing restriction: `TRADING`, `TRADING+LONG_ONLY`,
+  `TRADING+CLOSE_ONLY`, `CLOSED+LONG_ONLY`, … `getMarkets` is a 12 h cache; `getMarket`
+  answers with the venue's current state.
   On a retail account most crypto CFDs are `LONG_ONLY` (364 of 545 on 2026-12-25); the
   venue rejects a short there asynchronously — the deal is accepted, then rejected with
   `rejectReason: LONG_ONLY`.
