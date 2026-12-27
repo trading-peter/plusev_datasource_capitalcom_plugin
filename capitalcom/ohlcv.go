@@ -13,7 +13,8 @@ import (
 )
 
 // GetOHLCV serves historical candles in chronological order, the candle in
-// progress last (IsClosed=false).
+// progress last (IsClosed=false). A window that holds no candle — a market
+// closed through it — answers the newest candles that end at its end.
 func (c *Client) GetOHLCV(params exchange.GetOHLCVParams) ([]tt.OHLCVRecord, error) {
 	return c.prices(params.Market.Symbol, params.Timeframe, params.StartTime, params.EndTime, params.Limit)
 }
@@ -56,9 +57,37 @@ func (c *Client) prices(epic, timeframe string, start, end *time.Time, limit int
 		query.Set("to", to.UTC().Format(apiTimeFormat))
 	}
 
+	path := "/api/v1/prices/" + url.PathEscape(epic)
+
 	var out pricesResponse
-	if _, err := c.call("GET", "/api/v1/prices/"+url.PathEscape(epic), query, nil, &out); err != nil {
-		return nil, fmt.Errorf("failed to fetch %s candles of %s: %w", resolution, epic, err)
+	if _, err := c.call("GET", path, query, nil, &out); err != nil {
+		if !NoPrices(err) {
+			return nil, fmt.Errorf("failed to fetch %s candles of %s: %w", resolution, epic, err)
+		}
+
+		// The venue answers a window without one candle — a market closed
+		// through it, GOLD over a weekend — with error.prices.not-found
+		// (measured 2026-12-27); a missing market is error.not-found.epic and
+		// stays an error. What the caller sees at the window's end is the
+		// newest candles up to it: a chart opened on a Sunday shows Friday's
+		// session, and a page of older history skips the closure. Nothing
+		// anchors that without an end — nothing exists from start on — and a
+		// market without any candle before the end answers empty as well.
+		if from == nil || to == nil {
+			return []tt.OHLCVRecord{}, nil
+		}
+
+		latest := url.Values{"resolution": {resolution}, "max": {strconv.Itoa(limit)}, "to": {to.UTC().Format(apiTimeFormat)}}
+		if _, err := c.call("GET", path, latest, nil, &out); err != nil {
+			if !NoPrices(err) {
+				return nil, fmt.Errorf("failed to fetch %s candles of %s: %w", resolution, epic, err)
+			}
+
+			return []tt.OHLCVRecord{}, nil
+		}
+
+		// these candles lie before start by construction; the window must not clip them
+		return priceRecords(out.Prices, c.priceSide, barSeconds, nowTime), nil
 	}
 
 	records := priceRecords(out.Prices, c.priceSide, barSeconds, nowTime)
@@ -91,6 +120,9 @@ func (c *Client) prices(epic, timeframe string, start, end *time.Time, limit int
 // A future end is clipped to now (the venue refuses a future bound with
 // error.invalid.daterange); a start in the future, or after end, serves
 // nothing instead of an error. A zero nowTime disables the clipping.
+//
+// A window that holds no candle at all is not decided here — the venue only
+// reveals it by answering error.prices.not-found; see prices.
 func PriceWindow(start, end *time.Time, nowTime time.Time, barSeconds int64) (from, to *time.Time, ok bool) {
 	if end != nil && !nowTime.IsZero() && end.After(nowTime) {
 		clipped := nowTime

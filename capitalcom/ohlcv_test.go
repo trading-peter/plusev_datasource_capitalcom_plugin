@@ -179,6 +179,97 @@ func TestPricesRejectUnsupportedTimeframeBeforeCalling(t *testing.T) {
 	}
 }
 
+// Measured against the live API (2026-12-27, /prices/GOLD on a Sunday): a
+// window inside the weekend closure answers 404 error.prices.not-found;
+// to + max without from answers the newest candles before it; an unknown
+// epic is a different code, error.not-found.epic.
+func TestPricesEmptyWindowAnswersNewestBeforeEnd(t *testing.T) {
+	withClock(t, time.Date(2026, 12, 27, 19, 25, 10, 0, time.UTC))
+
+	c, transport := testClient(t, func(req capturedRequest) *rt.Response {
+		u, _ := url.Parse(req.URL)
+
+		if u.Query().Has("from") {
+			return jsonResponse(404, `{"errorCode":"error.prices.not-found"}`)
+		}
+
+		return jsonResponse(200, `{"instrumentType":"COMMODITIES","prices":[
+			{"snapshotTimeUTC":"2026-12-25T20:00:00","openPrice":{"bid":3640.5},"closePrice":{"bid":3641},"highPrice":{"bid":3642},"lowPrice":{"bid":3639}},
+			{"snapshotTimeUTC":"2026-12-25T21:00:00","openPrice":{"bid":3641},"closePrice":{"bid":3638.5},"highPrice":{"bid":3641.5},"lowPrice":{"bid":3637}}]}`)
+	})
+
+	start, end := time.Date(2026, 12, 26, 16, 25, 10, 0, time.UTC), time.Date(2026, 12, 27, 19, 25, 10, 0, time.UTC)
+	records, err := c.prices("GOLD", "1h", &start, &end, 26)
+	if err != nil {
+		t.Fatalf("a closed market's empty window is not an error: %v", err)
+	}
+
+	// 2026-12-25T20:00:00Z and 21:00:00Z
+	if len(records) != 2 || records[0].OpenTime != 1798228800 || records[0].Open != "3640.5" || records[1].OpenTime != 1798232400 || records[1].Close != "3638.5" || !records[1].IsClosed {
+		t.Fatalf("Friday's last two hourly candles, oldest first: %+v", records)
+	}
+
+	calls := transport.count("GET", "/api/v1/prices/GOLD")
+	if calls != 2 {
+		t.Fatalf("the window request and one retry, got %d calls", calls)
+	}
+
+	latest, _ := url.Parse(transport.last("GET", "/api/v1/prices/GOLD").URL)
+	if latest.Query().Has("from") || latest.Query().Get("to") != "2026-12-27T19:25:10" || latest.Query().Get("max") != "26" {
+		t.Fatalf("the retry asks for the newest candles ending at the window's end: %s", latest.Query().Encode())
+	}
+}
+
+func TestPricesEmptyWindowCases(t *testing.T) {
+	closed := `{"errorCode":"error.prices.not-found"}`
+
+	cases := []struct {
+		name       string
+		start, end *time.Time
+		reply      func(calls int) *rt.Response
+		want       int
+		wantCalls  int
+		wantErr    string
+	}{
+		{"no history at all", nil, nil, func(int) *rt.Response { return jsonResponse(404, closed) }, 0, 1, ""},
+		{"nothing from start on", at("2026-12-26T16:25:10Z"), nil, func(int) *rt.Response { return jsonResponse(404, closed) }, 0, 1, ""},
+		{"nothing before end", nil, at("2026-12-27T19:25:10Z"), func(int) *rt.Response { return jsonResponse(404, closed) }, 0, 1, ""},
+		{"no candle before the window's end either", at("2026-12-26T16:25:10Z"), at("2026-12-27T19:25:10Z"), func(int) *rt.Response { return jsonResponse(404, closed) }, 0, 2, ""},
+		{"unknown market stays an error", at("2026-12-26T16:25:10Z"), at("2026-12-27T19:25:10Z"), func(int) *rt.Response { return jsonResponse(404, `{"errorCode":"error.not-found.epic"}`) }, 0, 1, "error.not-found.epic"},
+		{"a failing retry surfaces its error", at("2026-12-26T16:25:10Z"), at("2026-12-27T19:25:10Z"), func(calls int) *rt.Response {
+			if calls == 1 {
+				return jsonResponse(404, closed)
+			}
+
+			return jsonResponse(429, `{"errorCode":"error.too-many.requests"}`)
+		}, 0, 2, "error.too-many.requests"},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			calls := 0
+			client, transport := testClient(t, func(req capturedRequest) *rt.Response {
+				calls++
+
+				return c.reply(calls)
+			})
+
+			records, err := client.prices("GOLD", "1h", c.start, c.end, 26)
+			if c.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+					t.Fatalf("want error %q, got %v", c.wantErr, err)
+				}
+			} else if err != nil || len(records) != c.want {
+				t.Fatalf("want %d candles and no error, got %d and %v", c.want, len(records), err)
+			}
+
+			if len(transport.calls) != c.wantCalls {
+				t.Fatalf("want %d request(s), got %d", c.wantCalls, len(transport.calls))
+			}
+		})
+	}
+}
+
 func TestPricesSurfacesVenueError(t *testing.T) {
 	c, _ := testClient(t, func(req capturedRequest) *rt.Response {
 		return jsonResponse(400, `{"errorCode":"error.invalid.max.daterange"}`)

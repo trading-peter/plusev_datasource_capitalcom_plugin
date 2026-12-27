@@ -326,6 +326,15 @@ func NotFound(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Code == "error.not-found.dealId"
 }
 
+// NoPrices reports whether err is the venue's answer to a prices request
+// whose window holds not one candle (a market closed through it) — as
+// opposed to error.not-found.epic, which means no such market.
+func NoPrices(err error) bool {
+	var apiErr *APIError
+
+	return errors.As(err, &apiErr) && apiErr.Code == "error.prices.not-found"
+}
+
 // SessionExpired reports whether err means the session token is gone.
 func SessionExpired(err error) bool {
 	var apiErr *APIError

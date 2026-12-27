@@ -45,7 +45,7 @@ every `//go:wasmimport` declaration under `vendor/github.com/extism/go-pdk` and
 | `getMarkets` | `GET /markets` + `GET /markets?epics=` (50 at a time) | cached 12 h; `Status` carries the dealing restriction |
 | `getMarket` | `GET /markets/{epic}` | one market with its current rules |
 | `getTimeframes` | static | 1m 2m 5m 15m 30m 1h 2h 4h 1D 1W — the resolutions the venue serves |
-| `getOHLCV` | `GET /prices/{epic}` | oldest first; the candle in progress last (`isClosed: false`) |
+| `getOHLCV` | `GET /prices/{epic}` | oldest first; the candle in progress last (`isClosed: false`); a window without a candle answers the newest candles that end at `endTime` |
 | `getRecentOHLCV` | same | newest N candles |
 | `ohlcvStream` | `OHLCMarketData.subscribe` + `marketData.subscribe` | closed bars from the OHLC feed, the bar in progress from the quote ticks |
 | `getAccount`, `getBalances` | `GET /accounts` | one synthetic-custody margin account, balances in the `cfd` scope |
@@ -54,6 +54,12 @@ every `//go:wasmimport` declaration under `vendor/github.com/extism/go-pdk` and
 | `createOrders` | `POST /positions`, `POST /workingorders`, `PUT /positions/{deal}` | see below |
 | `modifyOrders` | `PUT /workingorders/{deal}`, `PUT /positions/{deal}` | moves a pending order's level or an attached level's trigger |
 | `cancelOrders` | `DELETE /workingorders/{deal}`, `PUT …` | by id, or every pending order of the market |
+
+A window that holds no candle — a market closed through it, gold over a weekend — is answered by the venue
+with `error.prices.not-found`. It is not an error here: the call answers the newest `limit` candles that end at
+`endTime`, so a chart opened on a Sunday shows the last session and a page of older history skips the closure.
+Without an `endTime` there is nothing to anchor on and the answer is empty. An unknown symbol stays an error
+(`error.not-found.epic`).
 
 ## Market model
 
