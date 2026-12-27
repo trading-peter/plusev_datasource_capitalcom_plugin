@@ -53,7 +53,7 @@ func (p *CapitalComPlugin) GetMeta() m.Meta {
 		Category:    "cex",
 		Description: "Capital.com CFD data source — cryptocurrency CFDs: candles, live stream, account, positions and orders",
 		Author:      "trading_peter",
-		Version:     "v1.0.0",
+		Version:     "v1.0.1",
 		Repository:  "https://github.com/trading-peter/plusev_datasource_capitalcom_plugin",
 		Tags:        []string{"capital.com", "cfd", "crypto", "trading"},
 		Contacts: []m.AuthorContact{
