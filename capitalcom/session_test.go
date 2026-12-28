@@ -2,6 +2,7 @@ package capitalcom
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -230,19 +231,24 @@ func TestConfirm(t *testing.T) {
 	})
 }
 
-func TestHedgingModeReadOncePerSession(t *testing.T) {
+// The user can switch hedging on at the venue between two closes: the mode
+// is read on every call, never kept for the session.
+func TestHedgingModeIsReadEveryTime(t *testing.T) {
+	hedging := false
 	c, transport := testClient(t, func(req capturedRequest) *rt.Response {
-		return jsonResponse(200, `{"hedgingMode":true,"leverages":{}}`)
+		return jsonResponse(200, fmt.Sprintf(`{"hedgingMode":%v,"leverages":{}}`, hedging))
 	})
 
-	for range 3 {
-		if hedging, err := c.HedgingMode(); err != nil || !hedging {
-			t.Fatalf("hedging: %v %v", hedging, err)
+	for i := range 3 {
+		hedging = i%2 == 1
+
+		if got, err := c.HedgingMode(); err != nil || got != hedging {
+			t.Fatalf("read %d: hedging %v, want %v (%v)", i, got, hedging, err)
 		}
 	}
 
-	if transport.count("GET", "/api/v1/accounts/preferences") != 1 {
-		t.Fatal("the preference is cached for the session")
+	if transport.count("GET", "/api/v1/accounts/preferences") != 3 {
+		t.Fatal("the preference must be read on every call")
 	}
 }
 

@@ -1,10 +1,124 @@
 package capitalcom
 
 import (
+	"fmt"
+	"net/url"
+	"strings"
 	"testing"
 
+	rt "github.com/plusev-terminal/go-plugin-common/v2/requester/types"
 	tt "github.com/plusev-terminal/go-plugin-common/v2/trading"
 )
+
+// The paged list keeps nothing between its calls but the session: the cursor
+// carries the epics still to resolve, every page is a few details requests,
+// and a market without its details is never answered.
+func TestMarketsPage(t *testing.T) {
+	const n = 5*marketDetailBatch + 7 // 257 epics in scope
+
+	epics := make([]string, n)
+	for i := range epics {
+		epics[i] = fmt.Sprintf("E%d", i)
+	}
+
+	var summary, details, largestBatch int
+	c, _ := testClient(t, func(req capturedRequest) *rt.Response {
+		if strings.Contains(req.URL, "epics=") {
+			q, err := url.ParseQuery(req.URL[strings.Index(req.URL, "?")+1:])
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			list := strings.Split(q.Get("epics"), ",")
+			if len(list) > marketDetailBatch {
+				t.Fatalf("a details request takes at most %d epics, got %d", marketDetailBatch, len(list))
+			}
+
+			largestBatch = max(largestBatch, len(list))
+			details++
+
+			rows := make([]string, 0, len(list))
+			for _, e := range list {
+				rows = append(rows, fmt.Sprintf(`{"instrument":{"epic":%q,"symbol":"E/USD","expiry":"-","type":"CRYPTOCURRENCIES"},"snapshot":{"marketStatus":"TRADEABLE","marketModes":["REGULAR"]}}`, e))
+			}
+
+			return jsonResponse(200, `{"marketDetails":[`+strings.Join(rows, ",")+`]}`)
+		}
+
+		summary++
+
+		rows := []string{`{"epic":"","instrumentType":"CRYPTOCURRENCIES"}`, `{"epic":"AAPL","instrumentType":"SHARES"}`}
+		for _, e := range epics {
+			rows = append(rows, fmt.Sprintf(`{"epic":%q,"instrumentType":"CRYPTOCURRENCIES"}`, e))
+		}
+
+		return jsonResponse(200, `{"markets":[`+strings.Join(rows, ",")+`]}`)
+	})
+
+	markets, cursor, err := c.MarketsPage("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(markets) != 0 || markets == nil {
+		t.Fatalf("the first call answers no markets, got %#v", markets)
+	}
+	if want := strings.Join(epics, ","); cursor != want {
+		t.Fatalf("the cursor is the in-scope epics in order: %d vs %d bytes", len(cursor), len(want))
+	}
+
+	var all []tt.Market
+	pages := 0
+	for cursor != "" {
+		markets, cursor, err = c.MarketsPage(cursor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(markets) > pageBatches*marketDetailBatch {
+			t.Fatalf("a page is at most %d markets, got %d", pageBatches*marketDetailBatch, len(markets))
+		}
+
+		pages++
+		all = append(all, markets...)
+	}
+
+	if len(all) != n || pages != 2 {
+		t.Fatalf("%d markets in %d pages, want %d in 2", len(all), pages, n)
+	}
+	for i, m := range all {
+		if m.Symbol != epics[i] {
+			t.Fatalf("market %d = %s, want %s", i, m.Symbol, epics[i])
+		}
+	}
+
+	if summary != 1 || details != 6 || largestBatch != marketDetailBatch {
+		t.Fatalf("requests: %d summary, %d details of up to %d; want 1 and 6 of up to %d", summary, details, largestBatch, marketDetailBatch)
+	}
+}
+
+// A details request that fails fails the page: nothing without rules.
+func TestMarketsPageFailsWithAFailedBatch(t *testing.T) {
+	c, _ := testClient(t, func(req capturedRequest) *rt.Response {
+		return jsonResponse(200, `{"marketDetails":[]}`)
+	})
+
+	_, cursor, err := c.MarketsPage("")
+	if err != nil || cursor != "" {
+		t.Fatalf("empty venue: %q %v", cursor, err)
+	}
+
+	// A cursor the venue knows nothing about anymore still resolves in pages.
+	_, next, err := c.MarketsPage("A,B,C")
+	if err != nil || next != "" {
+		t.Fatalf("page: %q %v", next, err)
+	}
+
+	c2, _ := testClient(t, func(req capturedRequest) *rt.Response {
+		return jsonResponse(500, `{}`)
+	})
+	if _, _, err := c2.MarketsPage("A"); err == nil {
+		t.Fatal("a failed details request must fail the page")
+	}
+}
 
 func f(v float64) *float64 { return &v }
 

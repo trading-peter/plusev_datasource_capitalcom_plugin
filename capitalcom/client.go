@@ -35,11 +35,6 @@ type Client struct {
 
 	session *session
 
-	// hedging is the account's hedgingMode preference, read once per
-	// session: with it on, opposite deals open new positions instead of
-	// netting, which decides how a position is closed.
-	hedging *bool
-
 	streams map[string]*streamState
 }
 
@@ -193,7 +188,6 @@ func (c *Client) SetCredentials(creds Credentials) {
 	if c.apiKey == "" || c.apiPassword == "" || c.identifier == "" {
 		// incomplete credentials must never keep using a previous login
 		c.session = nil
-		c.hedging = nil
 	}
 }
 
@@ -283,18 +277,19 @@ func (c *Client) GetConfigFields() []plugin.ConfigField {
 // ── Time ─────────────────────────────────────────────────────────────────────
 
 // now and sleep are package hooks so tests can drive them. The clock is the
-// host's (wasmutils.Now — a WASM module has no reliable clock of its own).
-// Sleeping is the runtime's time.Sleep: the host's sleep_ms function is not
-// part of the datasrc recipe, and on wasip1 time.Sleep spins rather than
-// blocks, so it is only used for the rare unsettled confirmation.
+// host's (wasmutils.Now) with the runtime's as the fallback: a Terminal
+// before the plugin clock runs the module on a clock frozen in 2022, and
+// every candle window would end there. Sleeping is the runtime's time.Sleep:
+// real since that Terminal, instant before it (the host's sleep_ms is not
+// part of the datasrc recipe).
 var (
 	nowFn = func() time.Time {
 		t, err := wasmutils.Now()
 		if err != nil || t.IsZero() {
-			return time.Time{}
+			return time.Now().UTC()
 		}
 
-		return t
+		return t.UTC()
 	}
 	sleepFn = time.Sleep
 )

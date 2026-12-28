@@ -16,6 +16,9 @@ const cryptoInstrumentType = "CRYPTOCURRENCIES"
 // (the venue refuses more with error.too-many.epics).
 const marketDetailBatch = 50
 
+// pageBatches is how many details requests one page of MarketsPage makes.
+const pageBatches = 4
+
 // GetMarkets lists the venue's markets in the configured scope.
 //
 // GET /markets is one ~3.5 MB document of flat summary rows (7,947 markets
@@ -77,6 +80,60 @@ func (c *Client) GetMarkets() ([]tt.Market, error) {
 	}
 
 	return markets, nil
+}
+
+// MarketsPage is GetMarkets in pages, for a host that fetches the list as
+// several short commands so that an order never waits behind the whole
+// download. The first call reads the summary and answers no markets, only
+// the cursor: the epics still to resolve. Every later call resolves
+// pageBatches batches and answers them with the cursor of what remains, ""
+// at the end. Nothing is kept between the calls but the session, so the host
+// may ask for a failed page again and nothing is lost; a failed page is an
+// error, never a market without its rules.
+func (c *Client) MarketsPage(cursor string) ([]tt.Market, string, error) {
+	if cursor == "" {
+		var list marketsResponse
+		if _, err := c.call("GET", "/api/v1/markets", nil, nil, &list); err != nil {
+			return nil, "", fmt.Errorf("failed to list markets: %w", err)
+		}
+
+		var epics []string
+		for _, row := range list.Markets {
+			if row.Epic != "" && c.marketScope.inScope(row.InstrumentType) {
+				epics = append(epics, row.Epic)
+			}
+		}
+
+		return []tt.Market{}, strings.Join(epics, ","), nil
+	}
+
+	epics := strings.Split(cursor, ",")
+	markets := make([]tt.Market, 0, pageBatches*marketDetailBatch)
+
+	for range pageBatches {
+		if len(epics) == 0 {
+			break
+		}
+
+		n := min(marketDetailBatch, len(epics))
+
+		query := url.Values{"epics": {strings.Join(epics[:n], ",")}}
+
+		var batch marketDetailsResponse
+		if _, err := c.call("GET", "/api/v1/markets", query, nil, &batch); err != nil {
+			return nil, "", err
+		}
+
+		for _, d := range batch.MarketDetails {
+			if d.Instrument.Epic != "" {
+				markets = append(markets, MarketFromDetail(marketRow{}, d))
+			}
+		}
+
+		epics = epics[n:]
+	}
+
+	return markets, strings.Join(epics, ","), nil
 }
 
 // GetMarket returns one market by epic.

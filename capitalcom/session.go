@@ -90,8 +90,6 @@ func (c *Client) login() error {
 		trailingStops: sr.TrailingStopsEnabled,
 	}
 
-	c.hedging = nil // the preference belongs to the session's account
-
 	c.log.InfoWithData("capital.com session established", map[string]any{
 		"environment": string(c.env),
 		"accountId":   sr.CurrentAccountID,
@@ -307,19 +305,14 @@ func accepted(cf *confirm, err error) (*confirm, error) {
 // ── Account preferences ──────────────────────────────────────────────────────
 
 // HedgingMode reports whether the account hedges (several positions per
-// market, opposite deals open new ones) instead of netting. Read once per
-// session.
+// market, opposite deals open new ones) instead of netting. It is read on
+// every call, never kept: the user can switch it at the venue at any time,
+// and a close decided on a stale value opened an opposite position.
 func (c *Client) HedgingMode() (bool, error) {
-	if c.hedging != nil {
-		return *c.hedging, nil
-	}
-
 	var prefs preferencesResponse
 	if _, err := c.call("GET", "/api/v1/accounts/preferences", nil, nil, &prefs); err != nil {
 		return false, err
 	}
-
-	c.hedging = &prefs.HedgingMode
 
 	return prefs.HedgingMode, nil
 }
